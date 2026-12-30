@@ -3,6 +3,9 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+concurrency:
+  group: routerx-android-release-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -19,11 +22,27 @@ jobs:
           gradle-version: '8.9'
       - name: Build ARM64 release APK
         run: gradle --no-daemon :app:assembleRelease
+      - name: Sign installable APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/routerx-release.jks"
+          STORE_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -v -keystore "$KEYSTORE" -storepass "$STORE_PASS" \
+            -alias routerx -keypass "$STORE_PASS" -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=RouterX, OU=Android, O=RouterX, L=Dhaka, ST=Dhaka, C=BD"
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -f "$UNSIGNED"
+          test -n "$APKSIGNER"
+          mkdir -p release
+          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias routerx \
+            --ks-pass "pass:$STORE_PASS" --key-pass "pass:$STORE_PASS" \
+            --out release/RouterX.apk "$UNSIGNED"
+          "$APKSIGNER" verify --verbose release/RouterX.apk
       - name: Publish one APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p release
-          cp app/build/outputs/apk/release/app-release-unsigned.apk release/RouterX.apk
-          gh release delete latest --yes || true
-          gh release create latest release/RouterX.apk --title "RouterX Latest Release" --notes "Automated RouterX Android release."
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest release/RouterX.apk --title "RouterX Latest Release" --notes "Signed ARM64 RouterX Android APK."
