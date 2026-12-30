@@ -33,6 +33,7 @@ private fun RouterXApp() {
     var message by remember { mutableStateOf("Ready") }
     var busy by remember { mutableStateOf(false) }
     var opened by remember { mutableStateOf<String?>(null) }
+    var remoteMode by remember { mutableStateOf(false) }
 
     fun gateway(): String? = try {
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -40,8 +41,9 @@ private fun RouterXApp() {
         if (ip == 0) null else (0..3).joinToString(".") { ((ip shr (it * 8)) and 255).toString() }
     } catch (_: Exception) { null }
 
-    suspend fun detect(input: String): String? = withContext(Dispatchers.IO) {
-        val clean = input.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+    suspend fun detect(input: String, remote: Boolean = false): String? = withContext(Dispatchers.IO) {
+        val raw = input.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+        val clean = if (remote && !raw.substringAfterLast('/').contains(":")) "$raw:8080" else raw
         for (scheme in listOf("https", "http")) {
             try {
                 val c = URL("$scheme://$clean").openConnection() as HttpURLConnection
@@ -71,14 +73,16 @@ private fun RouterXApp() {
             Button(enabled = host.isNotBlank() && !busy, onClick = { busy = true }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Checking..." else "Connect · Auto HTTP/HTTPS") }
             OutlinedButton(enabled = host.isNotBlank(), onClick = {
                 val h = host.trim().removePrefix("http://").removePrefix("https://")
-                opened = if (h.contains(":")) "http://$h" else "http://$h:8080"
-                message = "Remote access requires router-side remote management."
+                remoteMode = true
+                busy = true
+                message = "Checking remote HTTPS and HTTP on port 8080..."
             }, modifier = Modifier.fillMaxWidth()) { Text("Remote Access · Port 8080") }
 
             LaunchedEffect(busy, host) {
                 if (busy && host.isNotBlank()) {
                     message = "Checking HTTPS then HTTP..."
-                    val found = detect(host)
+                    val found = detect(host, remoteMode)
+                    remoteMode = false
                     opened = found
                     message = if (found == null) "No response. Check address, Wi-Fi and router settings." else "Opening $found"
                     busy = false
